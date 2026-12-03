@@ -1,0 +1,50 @@
+-- DesignTrack MVP Schema (PostgreSQL)
+
+CREATE TABLE designers (
+    id BIGSERIAL PRIMARY KEY,
+    name VARCHAR(120) NOT NULL,
+    email VARCHAR(160) NOT NULL UNIQUE,
+    password_hash VARCHAR(255) NOT NULL,
+    studio_name VARCHAR(160),
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE projects (
+    id BIGSERIAL PRIMARY KEY,
+    designer_id BIGINT NOT NULL REFERENCES designers(id) ON DELETE CASCADE,
+    title VARCHAR(180) NOT NULL,
+    client_name VARCHAR(120) NOT NULL,
+    location VARCHAR(160),
+    total_budget NUMERIC(12, 2) DEFAULT 0,
+    share_token VARCHAR(64) NOT NULL UNIQUE,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE rooms (
+    id BIGSERIAL PRIMARY KEY,
+    project_id BIGINT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    name VARCHAR(100) NOT NULL,
+    sort_order INT NOT NULL DEFAULT 0
+);
+
+CREATE TABLE approval_items (
+    id BIGSERIAL PRIMARY KEY,
+    room_id BIGINT NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
+    title VARCHAR(180) NOT NULL,
+    description TEXT,
+    image_url VARCHAR(500),
+    estimated_cost NUMERIC(12, 2) DEFAULT 0,
+    status VARCHAR(30) NOT NULL DEFAULT 'PENDING', -- PENDING, APPROVED, CHANGES_REQUESTED
+    client_comment TEXT,
+    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE milestones (
+    id BIGSERIAL PRIMARY KEY,
+    project_id BIGINT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    title VARCHAR(140) NOT NULL,
+    stage_status VARCHAR(30) NOT NULL DEFAULT 'TODO', -- TODO, IN_PROGRESS, DONE
+    payment_amount NUMERIC(12, 2) DEFAULT 0,
+    is_paid BOOLEAN NOT NULL DEFAULT FALSE,
+    sort_order INT NOT NULL DEFAULT 0
+);
