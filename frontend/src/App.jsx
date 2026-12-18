@@ -19,13 +19,28 @@ export default function App() {
   const [authForm, setAuthForm] = useState({ name: '', email: '', password: '' })
   const [authError, setAuthError] = useState('')
 
-  const [tab, setTab] = useState('udhar') // udhar | groups | friends
+  // Splitwise navigation: dashboard | activity | all | group | friend
+  const [nav, setNav] = useState('dashboard')
   const [entries, setEntries] = useState([])
-  const [form, setForm] = useState({ personName: '', phone: '', amount: '', note: '', dueDate: '' })
-
   const [groups, setGroups] = useState([])
-  const [groupForm, setGroupForm] = useState({ name: '', membersCsv: '' })
+  const [friends, setFriends] = useState([])
+
   const [groupSummary, setGroupSummary] = useState(null)
+  const [activeFriend, setActiveFriend] = useState(null)
+  const [chatMessages, setChatMessages] = useState([])
+  const [chatInput, setChatInput] = useState('')
+  const [importBanner, setImportBanner] = useState('')
+  const [expSearch, setExpSearch] = useState('')
+
+  // Modals
+  const [showExpenseModal, setShowExpenseModal] = useState(false)
+  const [showGroupModal, setShowGroupModal] = useState(false)
+  const [showFriendModal, setShowFriendModal] = useState(false)
+  const [showUdharModal, setShowUdharModal] = useState(false)
+
+  const [udharForm, setUdharForm] = useState({ personName: '', phone: '', amount: '', note: '', dueDate: '' })
+  const [groupForm, setGroupForm] = useState({ name: '', membersCsv: '' })
+  const [friendForm, setFriendForm] = useState({ friendName: '', friendEmail: '' })
   const [expForm, setExpForm] = useState({
     id: null,
     description: '',
@@ -37,15 +52,6 @@ export default function App() {
     recurring: 'NONE',
   })
   const [customShares, setCustomShares] = useState({})
-  const [expSearch, setExpSearch] = useState('')
-  const [simplifyOn, setSimplifyOn] = useState(true)
-
-  const [friends, setFriends] = useState([])
-  const [friendForm, setFriendForm] = useState({ friendName: '', friendEmail: '' })
-  const [activeFriend, setActiveFriend] = useState(null)
-  const [chatMessages, setChatMessages] = useState([])
-  const [chatInput, setChatInput] = useState('')
-  const [importBanner, setImportBanner] = useState('')
 
   const loadEntries = async (userId) => {
     const res = await fetch(`${API}/ledger?userId=${userId}`)
@@ -74,11 +80,11 @@ export default function App() {
   }
 
   const getActiveChannelKey = () => {
-    if (tab === 'friends' && activeFriend && user) {
+    if (nav === 'friend' && activeFriend && user) {
       const pair = [user.email.toLowerCase(), activeFriend.friendEmail.toLowerCase()].sort()
       return `direct:${pair[0]}|${pair[1]}`
     }
-    if (tab === 'groups' && groupSummary) {
+    if (nav === 'group' && groupSummary) {
       return `group:${groupSummary.group.id}`
     }
     return null
@@ -107,7 +113,7 @@ export default function App() {
     loadChat(channelKey)
     const timer = setInterval(() => loadChat(channelKey), 3000)
     return () => clearInterval(timer)
-  }, [tab, activeFriend, groupSummary?.group?.id])
+  }, [nav, activeFriend, groupSummary?.group?.id])
 
   const handleAuth = async (e) => {
     e.preventDefault()
@@ -136,26 +142,27 @@ export default function App() {
     setActiveFriend(null)
   }
 
-  const addEntry = async (e) => {
+  const addUdhar = async (e) => {
     e.preventDefault()
     const res = await fetch(`${API}/ledger`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        ...form,
+        ...udharForm,
         userId: user.id,
-        amount: Number(form.amount || 0),
+        amount: Number(udharForm.amount || 0),
         paidAmount: 0,
       }),
     })
     if (res.ok) {
-      setForm({ personName: '', phone: '', amount: '', note: '', dueDate: '' })
+      setUdharForm({ personName: '', phone: '', amount: '', note: '', dueDate: '' })
+      setShowUdharModal(false)
       loadEntries(user.id)
     }
   }
 
   const logRepayment = async (id, remaining) => {
-    const raw = prompt(`Enter repayment amount (Remaining: ₹${remaining}):`, remaining)
+    const raw = prompt(`Settle amount (Remaining: ₹${remaining}):`, remaining)
     if (!raw || Number(raw) <= 0) return
     const res = await fetch(`${API}/ledger/${id}/repay`, {
       method: 'PATCH',
@@ -178,7 +185,6 @@ export default function App() {
       if (lines.length < 2) return
       const headers = lines[0].split(',').map((h) => h.replace(/^"|"$/g, '').trim())
 
-      // Standard Splitwise CSV: Date, Description, Category, Cost, Currency, Member1, Member2, ...
       if (headers.length >= 6 && headers[0].toLowerCase() === 'date' && headers[3].toLowerCase() === 'cost') {
         const members = headers.slice(5).filter(Boolean)
         const groupName = file.name.replace(/\.csv$/i, '').replace(/[_-]+/g, ' ') || 'Splitwise Import'
@@ -229,12 +235,11 @@ export default function App() {
         }
         await loadGroups(user.id)
         await loadGroupSummary(createdGroup.id)
-        setTab('groups')
-        setImportBanner(`Imported ${count} expenses into group "${groupName}" (100% free via CSV)!`)
+        setNav('group')
+        setImportBanner(`Imported ${count} expenses into group "${groupName}"!`)
         return
       }
 
-      // Fallback simple CSV -> 1-on-1 Udhar
       const imported = []
       for (let i = 1; i < lines.length; i++) {
         const cols = lines[i].split(',').map((c) => c.replace(/^"|"$/g, '').trim())
@@ -258,7 +263,7 @@ export default function App() {
           body: JSON.stringify(imported),
         })
         loadEntries(user.id)
-        setImportBanner(`Imported ${imported.length} entries into 1-on-1 Udhar!`)
+        setImportBanner(`Imported ${imported.length} entries!`)
       }
     }
     reader.readAsText(file)
@@ -274,12 +279,14 @@ export default function App() {
     if (res.ok) {
       const created = await res.json()
       setGroupForm({ name: '', membersCsv: '' })
+      setShowGroupModal(false)
       loadGroups(user.id)
-      loadGroupSummary(created.id)
+      await loadGroupSummary(created.id)
+      setNav('group')
     }
   }
 
-  const addGroupExpense = async (e) => {
+  const saveGroupExpense = async (e) => {
     e.preventDefault()
     const total = Number(expForm.amount || 0)
     if (!total || !groupSummary) return
@@ -327,6 +334,7 @@ export default function App() {
         recurring: 'NONE',
       })
       setCustomShares({})
+      setShowExpenseModal(false)
       loadGroupSummary(groupSummary.group.id)
     }
   }
@@ -347,18 +355,7 @@ export default function App() {
     } catch {
       setCustomShares({})
     }
-  }
-
-  const addGroupMember = async () => {
-    const name = prompt('Enter new member name:')
-    if (!name || !name.trim() || !groupSummary) return
-    const updatedCsv = `${groupSummary.group.membersCsv}, ${name.trim()}`
-    const res = await fetch(`${API}/groups/${groupSummary.group.id}/members`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ membersCsv: updatedCsv }),
-    })
-    if (res.ok) loadGroupSummary(groupSummary.group.id)
+    setShowExpenseModal(true)
   }
 
   const settleTransfer = async (transfer) => {
@@ -383,6 +380,18 @@ export default function App() {
     loadGroupSummary(groupSummary.group.id)
   }
 
+  const addGroupMember = async () => {
+    const name = prompt('Enter new member name:')
+    if (!name || !name.trim() || !groupSummary) return
+    const updatedCsv = `${groupSummary.group.membersCsv}, ${name.trim()}`
+    const res = await fetch(`${API}/groups/${groupSummary.group.id}/members`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ membersCsv: updatedCsv }),
+    })
+    if (res.ok) loadGroupSummary(groupSummary.group.id)
+  }
+
   const addFriend = async (e) => {
     e.preventDefault()
     const res = await fetch(`${API}/friends`, {
@@ -393,8 +402,10 @@ export default function App() {
     if (res.ok) {
       const created = await res.json()
       setFriendForm({ friendName: '', friendEmail: '' })
+      setShowFriendModal(false)
       loadFriends(user.id)
       setActiveFriend(created)
+      setNav('friend')
     }
   }
 
@@ -420,9 +431,9 @@ export default function App() {
 
   const exportGroupCSV = () => {
     if (!groupSummary) return
-    const rows = [['Date', 'Description', 'Paid By', 'Amount', 'Type']]
+    const rows = [['Date', 'Description', 'Category', 'Paid By', 'Amount', 'Type']]
     groupSummary.expenses.forEach((e) => {
-      rows.push([e.createdAt, `"${e.description}"`, e.paidBy, e.amount, e.splitType])
+      rows.push([e.expenseDate || e.createdAt, `"${e.description}"`, e.category || 'General', e.paidBy, e.amount, e.splitType])
     })
     const csv = rows.map((r) => r.join(',')).join('\n')
     const blob = new Blob([csv], { type: 'text/csv' })
@@ -441,48 +452,45 @@ export default function App() {
     return cleanPhone ? `https://wa.me/${cleanPhone}?text=${msg}` : `https://wa.me/?text=${msg}`
   }
 
-  const inputCls =
-    'w-full rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:bg-white focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500/20 outline-none transition'
-
   if (!user) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-slate-950 via-indigo-950 to-slate-900 p-4">
-        <div className="w-full max-w-md bg-white/95 backdrop-blur p-8 rounded-3xl shadow-2xl border border-white/20 space-y-6">
+      <div className="min-h-screen flex items-center justify-center bg-[#f6f6f6] p-4">
+        <div className="w-full max-w-md bg-white p-8 rounded-lg shadow-md border border-slate-200 space-y-5">
           <div className="flex items-center gap-3">
-            <div className="h-11 w-11 rounded-2xl bg-gradient-to-br from-indigo-600 to-violet-600 flex items-center justify-center text-white font-bold text-lg shadow-lg shadow-indigo-500/30">
+            <div className="h-10 w-10 rounded bg-[#1cc29f] flex items-center justify-center text-white font-extrabold text-xl">
               U
             </div>
             <div>
-              <h1 className="text-2xl font-extrabold tracking-tight text-slate-900">UdharBook</h1>
-              <p className="text-xs text-slate-500">Smart Lending, Splitwise Groups &amp; Live Chat</p>
+              <h1 className="text-xl font-bold text-slate-800">UdharBook</h1>
+              <p className="text-xs text-slate-500">Split expenses with friends &amp; groups</p>
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-1.5 bg-slate-100 p-1 rounded-xl text-sm">
+          <div className="flex border-b text-sm">
             <button
               onClick={() => { setAuthMode('login'); setAuthError('') }}
-              className={`py-2 rounded-lg font-medium transition ${
-                authMode === 'login' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-800'
+              className={`flex-1 py-2 font-semibold border-b-2 ${
+                authMode === 'login' ? 'border-[#1cc29f] text-[#1cc29f]' : 'border-transparent text-slate-500'
               }`}
             >
-              Sign In
+              Log in
             </button>
             <button
               onClick={() => { setAuthMode('signup'); setAuthError('') }}
-              className={`py-2 rounded-lg font-medium transition ${
-                authMode === 'signup' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-800'
+              className={`flex-1 py-2 font-semibold border-b-2 ${
+                authMode === 'signup' ? 'border-[#1cc29f] text-[#1cc29f]' : 'border-transparent text-slate-500'
               }`}
             >
-              Create Account
+              Sign up
             </button>
           </div>
 
-          <form onSubmit={handleAuth} className="space-y-3.5">
+          <form onSubmit={handleAuth} className="space-y-3">
             {authMode === 'signup' && (
               <input
                 required
-                placeholder="Full Name"
-                className={inputCls}
+                placeholder="Hi there! My name is..."
+                className="w-full border border-slate-300 rounded px-3 py-2 text-sm focus:border-[#1cc29f] outline-none"
                 value={authForm.name}
                 onChange={(e) => setAuthForm({ ...authForm, name: e.target.value })}
               />
@@ -491,7 +499,7 @@ export default function App() {
               required
               type="email"
               placeholder="Email address"
-              className={inputCls}
+              className="w-full border border-slate-300 rounded px-3 py-2 text-sm focus:border-[#1cc29f] outline-none"
               value={authForm.email}
               onChange={(e) => setAuthForm({ ...authForm, email: e.target.value })}
             />
@@ -499,15 +507,13 @@ export default function App() {
               required
               type="password"
               placeholder="Password"
-              className={inputCls}
+              className="w-full border border-slate-300 rounded px-3 py-2 text-sm focus:border-[#1cc29f] outline-none"
               value={authForm.password}
               onChange={(e) => setAuthForm({ ...authForm, password: e.target.value })}
             />
-            {authError && (
-              <p className="text-xs text-rose-600 bg-rose-50 border border-rose-200 rounded-lg px-3 py-2">{authError}</p>
-            )}
-            <button className="w-full bg-gradient-to-r from-indigo-600 to-violet-600 text-white py-2.5 rounded-xl text-sm font-semibold shadow-md shadow-indigo-500/25 hover:opacity-95 transition">
-              {authMode === 'login' ? 'Sign In to UdharBook' : 'Get Started Free'}
+            {authError && <p className="text-xs text-rose-600">{authError}</p>}
+            <button className="w-full bg-[#ff652f] hover:bg-[#e55522] text-white py-2.5 rounded font-semibold text-sm shadow-sm transition">
+              {authMode === 'login' ? 'Log in' : 'Sign me up!'}
             </button>
           </form>
         </div>
@@ -517,637 +523,706 @@ export default function App() {
 
   const totalLent = entries.reduce((s, e) => s + Number(e.amount || 0), 0)
   const totalPaid = entries.reduce((s, e) => s + Number(e.paidAmount || 0), 0)
-  const totalPending = Math.max(0, totalLent - totalPaid)
+  const totalOwedToYou = Math.max(0, totalLent - totalPaid)
 
-  const renderChatBox = (title) => (
-    <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm overflow-hidden">
-      <div className="px-5 py-3.5 border-b bg-slate-50/60 flex items-center justify-between">
-        <div className="flex items-center gap-2">
-          <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
-          <h3 className="font-semibold text-sm text-slate-800">{title}</h3>
-        </div>
-        <span className="text-[11px] text-slate-400">Auto-syncs every 3s</span>
-      </div>
-      <div className="h-64 overflow-y-auto space-y-3 p-4 bg-slate-50/40">
-        {chatMessages.length === 0 ? (
-          <div className="h-full flex items-center justify-center text-xs text-slate-400">
-            No messages yet. Start the conversation!
-          </div>
-        ) : (
-          chatMessages.map((m) => {
-            const isMe = m.senderEmail?.toLowerCase() === user.email?.toLowerCase()
-            return (
-              <div key={m.id} className={`flex flex-col ${isMe ? 'items-end' : 'items-start'}`}>
-                <span className="text-[11px] text-slate-400 mb-1 px-1">{m.senderName}</span>
-                <div
-                  className={`px-3.5 py-2 rounded-2xl text-sm max-w-xs shadow-xs ${
-                    isMe
-                      ? 'bg-gradient-to-r from-indigo-600 to-violet-600 text-white rounded-br-sm'
-                      : 'bg-white border border-slate-200 text-slate-800 rounded-bl-sm'
-                  }`}
-                >
-                  {m.content}
-                </div>
-              </div>
-            )
-          })
-        )}
-      </div>
-      <form onSubmit={sendMessage} className="p-3 border-t bg-white flex gap-2">
-        <input
-          placeholder="Type a message..."
-          className={inputCls}
-          value={chatInput}
-          onChange={(e) => setChatInput(e.target.value)}
-        />
-        <button className="px-5 py-2 bg-indigo-600 text-white rounded-xl text-sm font-medium hover:bg-indigo-700 transition shadow-sm">
-          Send
-        </button>
-      </form>
-    </div>
-  )
+  const openAddExpense = () => {
+    if (nav === 'group' && groupSummary) {
+      setExpForm({
+        id: null,
+        description: '',
+        amount: '',
+        paidBy: groupSummary.members[0] || user.name,
+        splitType: 'EQUAL',
+        category: 'General',
+        expenseDate: new Date().toISOString().slice(0, 10),
+        recurring: 'NONE',
+      })
+      setShowExpenseModal(true)
+    } else {
+      setShowUdharModal(true)
+    }
+  }
+
+  const headerTitle =
+    nav === 'dashboard'
+      ? 'Dashboard'
+      : nav === 'activity'
+      ? 'Recent activity'
+      : nav === 'all'
+      ? 'All expenses'
+      : nav === 'group' && groupSummary
+      ? groupSummary.group.name
+      : nav === 'friend' && activeFriend
+      ? activeFriend.friendName
+      : 'Dashboard'
 
   return (
-    <div className="min-h-screen bg-slate-50">
-      {/* Sticky Modern Navbar */}
-      <nav className="sticky top-0 z-20 bg-white/80 backdrop-blur-md border-b border-slate-200/80">
-        <div className="max-w-6xl mx-auto px-6 py-3.5 flex flex-wrap items-center justify-between gap-4">
-          <div className="flex items-center gap-3">
-            <div className="h-9 w-9 rounded-xl bg-gradient-to-br from-indigo-600 to-violet-600 flex items-center justify-center text-white font-bold shadow-sm">
+    <div className="min-h-screen bg-[#f6f6f6] text-slate-800">
+      {/* CLASSIC SPLITWISE TEAL TOPBAR */}
+      <header className="bg-[#1cc29f] text-white shadow-sm">
+        <div className="max-w-6xl mx-auto px-4 h-12 flex items-center justify-between">
+          <div className="flex items-center gap-2.5 cursor-pointer" onClick={() => setNav('dashboard')}>
+            <div className="h-7 w-7 rounded bg-white text-[#1cc29f] font-black text-base flex items-center justify-center">
               U
             </div>
-            <div>
-              <h1 className="text-lg font-bold tracking-tight text-slate-900 leading-none">UdharBook</h1>
-              <p className="text-xs text-slate-500 mt-0.5">{user.name} • {user.email}</p>
-            </div>
+            <span className="font-bold tracking-tight text-lg">UdharBook</span>
           </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="flex bg-slate-100 p-1 rounded-xl">
-              {[
-                { id: 'udhar', label: '1-on-1 Udhar' },
-                { id: 'groups', label: 'Groups (Splitwise)' },
-                { id: 'friends', label: 'Friends & Chat' },
-              ].map((t) => (
-                <button
-                  key={t.id}
-                  onClick={() => setTab(t.id)}
-                  className={`text-xs px-3.5 py-1.5 rounded-lg font-medium transition ${
-                    tab === t.id ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  {t.label}
-                </button>
-              ))}
-            </div>
-
-            <label className="cursor-pointer text-xs px-3.5 py-2 rounded-xl bg-emerald-600 text-white font-semibold hover:bg-emerald-700 transition shadow-sm">
+          <div className="flex items-center gap-3 text-xs">
+            <label className="cursor-pointer bg-white/15 hover:bg-white/25 px-3 py-1.5 rounded font-medium transition">
               + Import Splitwise CSV
               <input type="file" accept=".csv" className="hidden" onChange={(e) => handleSplitwiseCSV(e.target.files[0])} />
             </label>
-            <button
-              onClick={logout}
-              className="text-xs px-3 py-2 rounded-xl text-rose-600 font-medium hover:bg-rose-50 transition"
-            >
-              Logout
+            <div className="flex items-center gap-1.5">
+              <div className="h-6 w-6 rounded-full bg-white/25 flex items-center justify-center font-bold text-[11px]">
+                {initials(user.name)}
+              </div>
+              <span className="hidden sm:inline font-medium">{user.name}</span>
+            </div>
+            <button onClick={logout} className="hover:underline opacity-90">
+              Log out
             </button>
           </div>
         </div>
-      </nav>
+      </header>
 
-      <main className="max-w-6xl mx-auto p-6 space-y-6">
-        {importBanner && (
-          <div className="bg-emerald-50 border border-emerald-200 text-emerald-800 px-4 py-3 rounded-xl text-sm flex justify-between items-center">
+      {importBanner && (
+        <div className="max-w-6xl mx-auto px-4 pt-3">
+          <div className="bg-emerald-50 border border-emerald-200 text-emerald-800 px-4 py-2 rounded text-xs flex justify-between items-center">
             <span>{importBanner}</span>
-            <button onClick={() => setImportBanner('')} className="text-xs font-semibold hover:underline">Dismiss</button>
+            <button onClick={() => setImportBanner('')} className="font-semibold hover:underline">Dismiss</button>
           </div>
-        )}
-        {/* TAB 1: 1-ON-1 UDHAR */}
-        {tab === 'udhar' && (
-          <>
-            <div className="grid sm:grid-cols-3 gap-4">
-              <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-sm">
-                <span className="text-xs font-medium text-slate-500 uppercase tracking-wider">Total Lent</span>
-                <div className="text-2xl font-extrabold text-slate-900 mt-1">₹{totalLent.toLocaleString()}</div>
+        </div>
+      )}
+
+      {/* 3-COLUMN SPLITWISE SHELL */}
+      <div className="max-w-6xl mx-auto px-4 py-4 grid grid-cols-1 md:grid-cols-12 gap-4">
+        {/* LEFT SIDEBAR (2 cols) */}
+        <aside className="md:col-span-3 lg:col-span-2 space-y-5 text-sm">
+          <nav className="space-y-0.5">
+            {[
+              { id: 'dashboard', label: 'Dashboard' },
+              { id: 'activity', label: 'Recent activity' },
+              { id: 'all', label: 'All expenses' },
+            ].map((item) => (
+              <button
+                key={item.id}
+                onClick={() => setNav(item.id)}
+                className={`w-full text-left px-2.5 py-1.5 rounded-r border-l-4 transition text-xs font-medium ${
+                  nav === item.id
+                    ? 'border-[#1cc29f] text-[#1cc29f] bg-white font-semibold'
+                    : 'border-transparent text-slate-600 hover:bg-slate-200/50'
+                }`}
+              >
+                {item.label}
+              </button>
+            ))}
+          </nav>
+
+          {/* GROUPS LIST */}
+          <div>
+            <div className="flex items-center justify-between px-2 py-1 text-[11px] font-bold text-slate-400 uppercase tracking-wider bg-slate-200/60 rounded">
+              <span>Groups</span>
+              <button onClick={() => setShowGroupModal(true)} className="text-slate-500 hover:text-slate-800">
+                + add
+              </button>
+            </div>
+            <div className="mt-1 space-y-0.5">
+              {groups.length === 0 ? (
+                <p className="px-2 py-1 text-xs text-slate-400">No groups yet</p>
+              ) : (
+                groups.map((g) => (
+                  <button
+                    key={g.id}
+                    onClick={() => {
+                      loadGroupSummary(g.id)
+                      setNav('group')
+                    }}
+                    className={`w-full text-left px-2.5 py-1.5 rounded-r border-l-4 text-xs truncate transition ${
+                      nav === 'group' && groupSummary?.group?.id === g.id
+                        ? 'border-[#1cc29f] text-[#1cc29f] bg-white font-semibold'
+                        : 'border-transparent text-slate-600 hover:bg-slate-200/50'
+                    }`}
+                  >
+                    {g.name}
+                  </button>
+                ))
+              )}
+            </div>
+          </div>
+
+          {/* FRIENDS LIST */}
+          <div>
+            <div className="flex items-center justify-between px-2 py-1 text-[11px] font-bold text-slate-400 uppercase tracking-wider bg-slate-200/60 rounded">
+              <span>Friends</span>
+              <button onClick={() => setShowFriendModal(true)} className="text-slate-500 hover:text-slate-800">
+                + add
+              </button>
+            </div>
+            <div className="mt-1 space-y-0.5">
+              {friends.length === 0 ? (
+                <p className="px-2 py-1 text-xs text-slate-400">No friends yet</p>
+              ) : (
+                friends.map((f) => (
+                  <button
+                    key={f.id}
+                    onClick={() => {
+                      setActiveFriend(f)
+                      setNav('friend')
+                    }}
+                    className={`w-full text-left px-2.5 py-1.5 rounded-r border-l-4 text-xs truncate transition ${
+                      nav === 'friend' && activeFriend?.id === f.id
+                        ? 'border-[#1cc29f] text-[#1cc29f] bg-white font-semibold'
+                        : 'border-transparent text-slate-600 hover:bg-slate-200/50'
+                    }`}
+                  >
+                    {f.friendName}
+                  </button>
+                ))
+              )}
+            </div>
+          </div>
+        </aside>
+
+        {/* CENTER MAIN PANEL (7 cols) */}
+        <main className="md:col-span-9 lg:col-span-7 bg-white border border-slate-200 rounded shadow-xs min-h-[540px]">
+          {/* CENTER TOP ACTION BAR */}
+          <div className="px-5 py-3.5 border-b border-slate-200 bg-[#eeeeee]/60 flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-xl font-bold text-slate-800">{headerTitle}</h2>
+            <div className="flex gap-2">
+              <button
+                onClick={openAddExpense}
+                className="px-3.5 py-1.5 rounded bg-[#ff652f] hover:bg-[#e55522] text-white text-xs font-semibold shadow-xs transition"
+              >
+                Add an expense
+              </button>
+              <button
+                onClick={() => {
+                  if (nav === 'group' && groupSummary?.simplifiedDebts?.length > 0) {
+                    settleTransfer(groupSummary.simplifiedDebts[0])
+                  } else {
+                    setNav('all')
+                  }
+                }}
+                className="px-3.5 py-1.5 rounded bg-[#1cc29f] hover:bg-[#17a98a] text-white text-xs font-semibold shadow-xs transition"
+              >
+                Settle up
+              </button>
+            </div>
+          </div>
+
+          {/* VIEW: DASHBOARD */}
+          {nav === 'dashboard' && (
+            <div>
+              <div className="grid grid-cols-3 border-b border-slate-200 text-center py-3 bg-slate-50/50">
+                <div className="border-r border-slate-200">
+                  <div className="text-[11px] text-slate-500">total balance</div>
+                  <div className="text-sm font-bold text-[#1cc29f]">+₹{totalOwedToYou.toLocaleString()}</div>
+                </div>
+                <div className="border-r border-slate-200">
+                  <div className="text-[11px] text-slate-500">you owe</div>
+                  <div className="text-sm font-bold text-[#ff652f]">₹0</div>
+                </div>
+                <div>
+                  <div className="text-[11px] text-slate-500">you are owed</div>
+                  <div className="text-sm font-bold text-[#1cc29f]">₹{totalOwedToYou.toLocaleString()}</div>
+                </div>
               </div>
-              <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-sm">
-                <span className="text-xs font-medium text-slate-500 uppercase tracking-wider">Recovered</span>
-                <div className="text-2xl font-extrabold text-emerald-600 mt-1">₹{totalPaid.toLocaleString()}</div>
-              </div>
-              <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-sm">
-                <span className="text-xs font-medium text-slate-500 uppercase tracking-wider">Pending</span>
-                <div className="text-2xl font-extrabold text-amber-600 mt-1">₹{totalPending.toLocaleString()}</div>
+
+              <div className="grid sm:grid-cols-2 divide-y sm:divide-y-0 sm:divide-x divide-slate-200">
+                <div className="p-4 space-y-3">
+                  <div className="text-xs font-bold text-slate-400 uppercase">You owe</div>
+                  <p className="text-xs text-slate-400 py-4">You do not owe anything</p>
+                </div>
+                <div className="p-4 space-y-3">
+                  <div className="text-xs font-bold text-slate-400 uppercase">You are owed</div>
+                  {entries.filter((e) => Number(e.amount) - Number(e.paidAmount) > 0).length === 0 ? (
+                    <p className="text-xs text-slate-400 py-4">You are not owed anything</p>
+                  ) : (
+                    <div className="space-y-2.5">
+                      {entries
+                        .filter((e) => Number(e.amount) - Number(e.paidAmount) > 0)
+                        .map((e) => {
+                          const rem = Number(e.amount) - Number(e.paidAmount)
+                          return (
+                            <div key={e.id} className="flex items-center justify-between text-xs">
+                              <div className="flex items-center gap-2">
+                                <div className="h-7 w-7 rounded-full bg-emerald-100 text-[#1cc29f] font-bold flex items-center justify-center">
+                                  {initials(e.personName)}
+                                </div>
+                                <div>
+                                  <div className="font-semibold text-slate-700">{e.personName}</div>
+                                  <div className="text-[11px] text-[#1cc29f]">owes you ₹{rem.toLocaleString()}</div>
+                                </div>
+                              </div>
+                              <button
+                                onClick={() => logRepayment(e.id, rem)}
+                                className="text-[11px] px-2 py-1 rounded border border-slate-200 hover:bg-slate-50"
+                              >
+                                Settle
+                              </button>
+                            </div>
+                          )
+                        })}
+                    </div>
+                  )}
+                </div>
               </div>
             </div>
+          )}
 
-            <div className="grid md:grid-cols-3 gap-6">
-              <form onSubmit={addEntry} className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200/80 space-y-3.5 h-fit">
-                <h2 className="font-bold text-base text-slate-900">Add New Udhar</h2>
+          {/* VIEW: ALL EXPENSES / RECENT ACTIVITY */}
+          {(nav === 'all' || nav === 'activity') && (
+            <div className="divide-y divide-slate-200">
+              {entries.length === 0 ? (
+                <div className="p-10 text-center text-sm text-slate-400">
+                  No expenses yet. Click <strong>Add an expense</strong> to get started.
+                </div>
+              ) : (
+                entries.map((entry) => {
+                  const rem = Math.max(0, Number(entry.amount) - Number(entry.paidAmount))
+                  return (
+                    <div key={entry.id} className="px-5 py-3 flex items-center justify-between hover:bg-slate-50 text-sm">
+                      <div className="flex items-center gap-3">
+                        <div className="w-10 text-center text-[10px] text-slate-400 uppercase leading-tight">
+                          {entry.dueDate ? entry.dueDate.slice(5) : 'TODAY'}
+                        </div>
+                        <div className="h-8 w-8 rounded bg-slate-100 text-slate-500 font-bold text-xs flex items-center justify-center">
+                          ₹
+                        </div>
+                        <div>
+                          <div className="font-semibold text-slate-800">{entry.note || entry.personName}</div>
+                          <div className="text-xs text-slate-400">
+                            {entry.personName} • Total ₹{Number(entry.amount).toLocaleString()}
+                          </div>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-3">
+                        <div className="text-right">
+                          <div className="text-[11px] text-slate-400">{rem === 0 ? 'settled' : 'you lent'}</div>
+                          <div className={`text-xs font-bold ${rem === 0 ? 'text-slate-400' : 'text-[#1cc29f]'}`}>
+                            ₹{rem.toLocaleString()}
+                          </div>
+                        </div>
+                        {rem > 0 && (
+                          <a
+                            href={whatsappLink(entry.personName, rem, entry.note, entry.phone)}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="text-[11px] px-2 py-1 rounded bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
+                          >
+                            WhatsApp
+                          </a>
+                        )}
+                        <button onClick={() => deleteEntry(entry.id)} className="text-xs text-rose-500 hover:underline">
+                          ×
+                        </button>
+                      </div>
+                    </div>
+                  )
+                })
+              )}
+            </div>
+          )}
+
+          {/* VIEW: GROUP DETAIL */}
+          {nav === 'group' && groupSummary && (
+            <div>
+              <div className="px-5 py-2.5 border-b border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span className="text-slate-500">
+                  Members: <strong>{groupSummary.members.join(', ')}</strong>
+                </span>
+                <div className="flex items-center gap-2">
+                  <input
+                    placeholder="Filter expenses..."
+                    className="border border-slate-300 rounded px-2 py-1 text-xs"
+                    value={expSearch}
+                    onChange={(e) => setExpSearch(e.target.value)}
+                  />
+                  <button onClick={addGroupMember} className="px-2 py-1 border rounded bg-white hover:bg-slate-100">
+                    + Member
+                  </button>
+                  <button onClick={exportGroupCSV} className="px-2 py-1 border rounded bg-white hover:bg-slate-100">
+                    Export CSV
+                  </button>
+                </div>
+              </div>
+
+              <div className="divide-y divide-slate-200">
+                {groupSummary.expenses.length === 0 ? (
+                  <div className="p-10 text-center text-sm text-slate-400">
+                    No expenses in this group yet. Click <strong>Add an expense</strong>!
+                  </div>
+                ) : (
+                  groupSummary.expenses
+                    .filter(
+                      (exp) =>
+                        !expSearch ||
+                        exp.description.toLowerCase().includes(expSearch.toLowerCase()) ||
+                        (exp.category || '').toLowerCase().includes(expSearch.toLowerCase())
+                    )
+                    .map((exp) => (
+                      <div key={exp.id} className="px-5 py-3 flex items-center justify-between hover:bg-slate-50 text-sm">
+                        <div className="flex items-center gap-3">
+                          <div className="w-12 text-center text-[10px] text-slate-400 uppercase leading-tight">
+                            {exp.expenseDate ? exp.expenseDate.slice(5) : 'NEW'}
+                          </div>
+                          <div className="h-8 w-8 rounded bg-slate-100 text-slate-600 font-bold text-[11px] flex items-center justify-center">
+                            {(exp.category || 'G')[0]}
+                          </div>
+                          <div>
+                            <div className="font-semibold text-slate-800 flex items-center gap-1.5">
+                              {exp.description}
+                              {exp.recurring && exp.recurring !== 'NONE' && (
+                                <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-500">
+                                  {exp.recurring}
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-xs text-slate-400">
+                              {exp.paidBy} paid ₹{Number(exp.amount).toLocaleString()} • {exp.splitType}
+                            </div>
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-2.5">
+                          <span className="text-xs font-bold text-[#1cc29f]">₹{Number(exp.amount).toLocaleString()}</span>
+                          {!exp.isSettlement && (
+                            <button onClick={() => startEditExpense(exp)} className="text-xs text-slate-500 hover:underline">
+                              Edit
+                            </button>
+                          )}
+                          <button onClick={() => deleteGroupExpense(exp.id)} className="text-xs text-rose-500 hover:underline">
+                            ×
+                          </button>
+                        </div>
+                      </div>
+                    ))
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* VIEW: FRIEND 1-ON-1 */}
+          {nav === 'friend' && activeFriend && (
+            <div className="p-5 space-y-4">
+              <div className="text-xs text-slate-500">
+                Email: <strong>{activeFriend.friendEmail}</strong>
+              </div>
+              <div className="border rounded p-3 bg-slate-50 h-64 overflow-y-auto space-y-2">
+                {chatMessages.length === 0 ? (
+                  <p className="text-xs text-slate-400 text-center pt-20">No messages yet. Say hi to {activeFriend.friendName}!</p>
+                ) : (
+                  chatMessages.map((m) => {
+                    const isMe = m.senderEmail?.toLowerCase() === user.email?.toLowerCase()
+                    return (
+                      <div key={m.id} className={`flex flex-col ${isMe ? 'items-end' : 'items-start'}`}>
+                        <span className="text-[10px] text-slate-400">{m.senderName}</span>
+                        <div
+                          className={`px-3 py-1.5 rounded-lg text-xs max-w-xs ${
+                            isMe ? 'bg-[#1cc29f] text-white' : 'bg-white border text-slate-800'
+                          }`}
+                        >
+                          {m.content}
+                        </div>
+                      </div>
+                    )
+                  })
+                )}
+              </div>
+              <form onSubmit={sendMessage} className="flex gap-2">
                 <input
-                  required
-                  placeholder="Person Name"
-                  className={inputCls}
-                  value={form.personName}
-                  onChange={(e) => setForm({ ...form, personName: e.target.value })}
+                  placeholder={`Message ${activeFriend.friendName}...`}
+                  className="flex-1 border border-slate-300 rounded px-3 py-1.5 text-sm outline-none focus:border-[#1cc29f]"
+                  value={chatInput}
+                  onChange={(e) => setChatInput(e.target.value)}
                 />
-                <input
-                  placeholder="WhatsApp Phone (e.g. 919876543210)"
-                  className={inputCls}
-                  value={form.phone}
-                  onChange={(e) => setForm({ ...form, phone: e.target.value })}
-                />
+                <button className="px-4 py-1.5 bg-[#1cc29f] text-white rounded text-xs font-semibold">Send</button>
+              </form>
+            </div>
+          )}
+        </main>
+
+        {/* RIGHT SIDEBAR (3 cols) */}
+        <aside className="md:col-span-12 lg:col-span-3 space-y-4">
+          {nav === 'group' && groupSummary ? (
+            <>
+              <div className="bg-white border border-slate-200 rounded p-4 space-y-3">
+                <div className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">Group Balances</div>
+                {Object.entries(groupSummary.netBalances || {}).map(([member, bal]) => {
+                  const n = Number(bal)
+                  return (
+                    <div key={member} className="flex justify-between items-center text-xs">
+                      <span className="font-medium text-slate-700">{member}</span>
+                      <span className={n >= 0 ? 'text-[#1cc29f] font-bold' : 'text-[#ff652f] font-bold'}>
+                        {n >= 0 ? `gets back ₹${n.toLocaleString()}` : `owes ₹${Math.abs(n).toLocaleString()}`}
+                      </span>
+                    </div>
+                  )
+                })}
+                {groupSummary.simplifiedDebts.length > 0 && (
+                  <div className="pt-2 border-t space-y-2">
+                    <div className="text-[11px] font-bold text-slate-400 uppercase">Suggested Settlements</div>
+                    {groupSummary.simplifiedDebts.map((t, idx) => (
+                      <div key={idx} className="text-xs flex justify-between items-center gap-1">
+                        <span>
+                          <strong>{t.from}</strong> → <strong>{t.to}</strong> ₹{Number(t.amount).toLocaleString()}
+                        </span>
+                        <button
+                          onClick={() => settleTransfer(t)}
+                          className="text-[10px] px-2 py-0.5 rounded bg-[#1cc29f] text-white font-semibold"
+                        >
+                          Settle
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* GROUP CHAT */}
+              <div className="bg-white border border-slate-200 rounded p-4 space-y-2">
+                <div className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">Group Chat</div>
+                <div className="h-44 overflow-y-auto space-y-2 bg-slate-50 p-2 rounded border text-xs">
+                  {chatMessages.length === 0 ? (
+                    <p className="text-slate-400 text-center pt-14">No messages yet</p>
+                  ) : (
+                    chatMessages.map((m) => (
+                      <div key={m.id}>
+                        <strong className="text-slate-700">{m.senderName}: </strong>
+                        <span className="text-slate-600">{m.content}</span>
+                      </div>
+                    ))
+                  )}
+                </div>
+                <form onSubmit={sendMessage} className="flex gap-1.5">
+                  <input
+                    placeholder="Message group..."
+                    className="flex-1 border border-slate-300 rounded px-2 py-1 text-xs outline-none focus:border-[#1cc29f]"
+                    value={chatInput}
+                    onChange={(e) => setChatInput(e.target.value)}
+                  />
+                  <button className="px-2.5 py-1 bg-[#1cc29f] text-white rounded text-xs font-semibold">Send</button>
+                </form>
+              </div>
+            </>
+          ) : (
+            <div className="bg-white border border-slate-200 rounded p-4 space-y-2 text-xs text-slate-500">
+              <div className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">Your Summary</div>
+              <p>
+                Total owed to you: <strong className="text-[#1cc29f]">₹{totalOwedToYou.toLocaleString()}</strong>
+              </p>
+              <p>Groups: <strong>{groups.length}</strong></p>
+              <p>Friends: <strong>{friends.length}</strong></p>
+            </div>
+          )}
+        </aside>
+      </div>
+
+      {/* MODAL: ADD / EDIT GROUP EXPENSE */}
+      {showExpenseModal && groupSummary && (
+        <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
+          <div className="bg-white rounded-lg shadow-xl w-full max-w-md overflow-hidden">
+            <div className="bg-[#1cc29f] text-white px-4 py-3 flex justify-between items-center font-bold text-sm">
+              <span>{expForm.id ? 'Edit expense' : 'Add an expense'}</span>
+              <button onClick={() => setShowExpenseModal(false)}>✕</button>
+            </div>
+            <form onSubmit={saveGroupExpense} className="p-4 space-y-3 text-sm">
+              <input
+                required
+                placeholder="Enter a description"
+                className="w-full border-b border-slate-300 py-1.5 outline-none focus:border-[#1cc29f]"
+                value={expForm.description}
+                onChange={(e) => setExpForm({ ...expForm, description: e.target.value })}
+              />
+              <div className="flex items-center gap-2">
+                <span className="text-lg font-bold text-slate-500">₹</span>
                 <input
                   required
                   type="number"
-                  placeholder="Amount (₹)"
-                  className={inputCls}
-                  value={form.amount}
-                  onChange={(e) => setForm({ ...form, amount: e.target.value })}
+                  placeholder="0.00"
+                  className="w-full border-b border-slate-300 py-1.5 text-lg font-bold outline-none focus:border-[#1cc29f]"
+                  value={expForm.amount}
+                  onChange={(e) => setExpForm({ ...expForm, amount: e.target.value })}
                 />
-                <input
-                  placeholder="Note (e.g. Goa trip / Rent)"
-                  className={inputCls}
-                  value={form.note}
-                  onChange={(e) => setForm({ ...form, note: e.target.value })}
-                />
+              </div>
+              <div className="grid grid-cols-2 gap-2 text-xs">
+                <select
+                  className="border rounded px-2 py-1.5"
+                  value={expForm.paidBy}
+                  onChange={(e) => setExpForm({ ...expForm, paidBy: e.target.value })}
+                >
+                  {groupSummary.members.map((m) => (
+                    <option key={m} value={m}>Paid by {m}</option>
+                  ))}
+                </select>
+                <select
+                  className="border rounded px-2 py-1.5"
+                  value={expForm.splitType}
+                  onChange={(e) => setExpForm({ ...expForm, splitType: e.target.value })}
+                >
+                  <option value="EQUAL">Split equally</option>
+                  <option value="EXACT">Exact amounts</option>
+                  <option value="PERCENT">By percentage</option>
+                  <option value="SHARES">By shares</option>
+                </select>
+                <select
+                  className="border rounded px-2 py-1.5"
+                  value={expForm.category}
+                  onChange={(e) => setExpForm({ ...expForm, category: e.target.value })}
+                >
+                  {['General', 'Food', 'Travel', 'Rent', 'Utilities', 'Entertainment'].map((c) => (
+                    <option key={c} value={c}>{c}</option>
+                  ))}
+                </select>
                 <input
                   type="date"
-                  className={inputCls}
-                  value={form.dueDate}
-                  onChange={(e) => setForm({ ...form, dueDate: e.target.value })}
+                  className="border rounded px-2 py-1.5"
+                  value={expForm.expenseDate}
+                  onChange={(e) => setExpForm({ ...expForm, expenseDate: e.target.value })}
                 />
-                <button className="w-full bg-slate-900 text-white py-2.5 rounded-xl text-sm font-semibold hover:bg-slate-800 transition shadow-sm">
-                  Save Entry
-                </button>
-              </form>
-
-              <div className="md:col-span-2 bg-white p-6 rounded-2xl shadow-sm border border-slate-200/80 space-y-4">
-                <div className="flex items-center justify-between">
-                  <h2 className="font-bold text-base text-slate-900">Who Owes You</h2>
-                  <span className="text-xs text-slate-400">{entries.length} entries</span>
-                </div>
-                {entries.length === 0 ? (
-                  <div className="py-12 text-center text-sm text-slate-400">
-                    No entries yet. Add one on the left or import a Splitwise CSV!
-                  </div>
-                ) : (
-                  <div className="space-y-3">
-                    {entries.map((entry) => {
-                      const remaining = Math.max(0, Number(entry.amount) - Number(entry.paidAmount))
-                      const settled = remaining === 0
-                      return (
-                        <div
-                          key={entry.id}
-                          className="p-4 border border-slate-200/80 rounded-2xl flex flex-wrap items-center justify-between gap-3 hover:border-slate-300 transition"
-                        >
-                          <div className="flex items-center gap-3.5">
-                            <div className="h-10 w-10 rounded-xl bg-indigo-50 text-indigo-700 font-bold text-xs flex items-center justify-center">
-                              {initials(entry.personName)}
-                            </div>
-                            <div>
-                              <div className="font-semibold text-sm text-slate-900 flex items-center gap-2">
-                                {entry.personName}
-                                {settled && (
-                                  <span className="text-[11px] px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 font-medium">
-                                    Settled
-                                  </span>
-                                )}
-                              </div>
-                              <div className="text-xs text-slate-500">
-                                {entry.note || 'Personal'} {entry.dueDate ? `• Due ${entry.dueDate}` : ''}
-                              </div>
-                              <div className="text-xs mt-1 text-slate-600">
-                                Total ₹{Number(entry.amount).toLocaleString()} • Paid ₹{Number(entry.paidAmount).toLocaleString()} •{' '}
-                                <strong className="text-amber-700">Remaining ₹{remaining.toLocaleString()}</strong>
-                              </div>
-                            </div>
-                          </div>
-                          <div className="flex flex-wrap gap-2">
-                            {!settled && (
-                              <>
-                                <button
-                                  onClick={() => logRepayment(entry.id, remaining)}
-                                  className="text-xs px-3 py-1.5 rounded-xl bg-slate-900 text-white font-medium hover:bg-slate-800 transition"
-                                >
-                                  + Repayment
-                                </button>
-                                <a
-                                  href={whatsappLink(entry.personName, remaining, entry.note, entry.phone)}
-                                  target="_blank"
-                                  rel="noreferrer"
-                                  className="text-xs px-3 py-1.5 rounded-xl bg-emerald-600 text-white font-medium hover:bg-emerald-700 transition"
-                                >
-                                  WhatsApp
-                                </a>
-                              </>
-                            )}
-                            <button
-                              onClick={() => deleteEntry(entry.id)}
-                              className="text-xs px-2.5 py-1.5 rounded-xl text-rose-600 hover:bg-rose-50 transition"
-                            >
-                              Delete
-                            </button>
-                          </div>
-                        </div>
-                      )
-                    })}
-                  </div>
-                )}
               </div>
-            </div>
-          </>
-        )}
 
-        {/* TAB 2: SPLITWISE GROUPS + GROUP CHAT */}
-        {tab === 'groups' && (
-          <div className="grid md:grid-cols-3 gap-6">
-            <div className="space-y-4">
-              <form onSubmit={createGroup} className="bg-white p-5 rounded-2xl shadow-sm border border-slate-200/80 space-y-3">
-                <h2 className="font-bold text-base">Create Group</h2>
-                <input
-                  required
-                  placeholder="Group Name (e.g. Goa Trip)"
-                  className={inputCls}
-                  value={groupForm.name}
-                  onChange={(e) => setGroupForm({ ...groupForm, name: e.target.value })}
-                />
-                <input
-                  required
-                  placeholder="Members (Snehal, Rahul, Priya)"
-                  className={inputCls}
-                  value={groupForm.membersCsv}
-                  onChange={(e) => setGroupForm({ ...groupForm, membersCsv: e.target.value })}
-                />
-                <button className="w-full bg-slate-900 text-white py-2.5 rounded-xl text-sm font-semibold hover:bg-slate-800 transition">
-                  Create Group
-                </button>
-              </form>
-
-              <div className="bg-white p-5 rounded-2xl shadow-sm border border-slate-200/80 space-y-2.5">
-                <h3 className="font-semibold text-xs uppercase tracking-wider text-slate-400">Your Groups</h3>
-                {groups.length === 0 ? (
-                  <p className="text-xs text-slate-400">No groups yet.</p>
-                ) : (
-                  groups.map((g) => (
-                    <button
-                      key={g.id}
-                      onClick={() => loadGroupSummary(g.id)}
-                      className={`w-full text-left p-3 rounded-xl border text-sm transition ${
-                        groupSummary?.group?.id === g.id
-                          ? 'bg-slate-900 text-white border-slate-900 shadow-sm'
-                          : 'bg-slate-50/50 border-slate-200 hover:bg-slate-100'
-                      }`}
-                    >
-                      <div className="font-semibold">{g.name}</div>
-                      <div className="text-xs opacity-75 truncate">{g.membersCsv}</div>
-                    </button>
-                  ))
-                )}
-              </div>
-            </div>
-
-            <div className="md:col-span-2 space-y-6">
-              {!groupSummary ? (
-                <div className="bg-white p-12 rounded-2xl border border-slate-200/80 text-center text-sm text-slate-400">
-                  Select or create a group to split expenses, simplify debts, and chat.
+              {expForm.splitType !== 'EQUAL' && (
+                <div className="grid grid-cols-2 gap-2 pt-2 border-t text-xs">
+                  {groupSummary.members.map((m) => (
+                    <input
+                      key={m}
+                      type="number"
+                      placeholder={`${m} (${expForm.splitType === 'PERCENT' ? '%' : expForm.splitType === 'SHARES' ? 'shares' : '₹'})`}
+                      className="border rounded px-2 py-1"
+                      value={customShares[m] || ''}
+                      onChange={(e) => setCustomShares({ ...customShares, [m]: e.target.value })}
+                    />
+                  ))}
                 </div>
-              ) : (
-                <>
-                  <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-sm space-y-3">
-                    <div className="flex flex-wrap justify-between items-center gap-2">
-                      <div>
-                        <h2 className="text-xl font-bold text-slate-900">{groupSummary.group.name}</h2>
-                        <p className="text-xs text-slate-500 mt-0.5">
-                          Members: {groupSummary.members.join(', ')} • Total Spend: ₹
-                          {groupSummary.expenses
-                            .filter((e) => !e.isSettlement)
-                            .reduce((s, e) => s + Number(e.amount || 0), 0)
-                            .toLocaleString()}
-                        </p>
-                      </div>
-                      <div className="flex gap-2">
-                        <button
-                          onClick={addGroupMember}
-                          className="text-xs px-3 py-2 rounded-xl border border-slate-200 bg-white font-medium hover:bg-slate-50 transition"
-                        >
-                          + Member
-                        </button>
-                        <button
-                          onClick={exportGroupCSV}
-                          className="text-xs px-3.5 py-2 rounded-xl border border-slate-200 bg-white font-medium hover:bg-slate-50 transition"
-                        >
-                          Export CSV
-                        </button>
-                      </div>
-                    </div>
-                    <div className="flex flex-wrap gap-2 pt-2 border-t">
-                      {Object.entries(groupSummary.netBalances || {}).map(([member, bal]) => {
-                        const n = Number(bal)
-                        return (
-                          <span
-                            key={member}
-                            className={`text-xs px-2.5 py-1 rounded-lg font-medium ${
-                              n > 0.01
-                                ? 'bg-emerald-50 text-emerald-700'
-                                : n < -0.01
-                                ? 'bg-rose-50 text-rose-700'
-                                : 'bg-slate-100 text-slate-600'
-                            }`}
-                          >
-                            {member}: {n >= 0 ? `+₹${n.toLocaleString()}` : `-₹${Math.abs(n).toLocaleString()}`}
-                          </span>
-                        )
-                      })}
-                    </div>
-                  </div>
-
-                  <form onSubmit={addGroupExpense} className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-sm space-y-3">
-                    <div className="flex justify-between items-center">
-                      <h3 className="font-bold text-sm text-slate-900">
-                        {expForm.id ? 'Edit Expense' : 'Add Group Expense'}
-                      </h3>
-                      {expForm.id && (
-                        <button
-                          type="button"
-                          onClick={() => setExpForm({ ...expForm, id: null, description: '', amount: '' })}
-                          className="text-xs text-slate-500 hover:underline"
-                        >
-                          Cancel Edit
-                        </button>
-                      )}
-                    </div>
-                    <div className="grid sm:grid-cols-3 gap-2.5">
-                      <input
-                        required
-                        placeholder="Description (e.g. Dinner, Cab)"
-                        className={inputCls}
-                        value={expForm.description}
-                        onChange={(e) => setExpForm({ ...expForm, description: e.target.value })}
-                      />
-                      <input
-                        required
-                        type="number"
-                        placeholder="Amount (₹)"
-                        className={inputCls}
-                        value={expForm.amount}
-                        onChange={(e) => setExpForm({ ...expForm, amount: e.target.value })}
-                      />
-                      <select
-                        className={inputCls}
-                        value={expForm.category}
-                        onChange={(e) => setExpForm({ ...expForm, category: e.target.value })}
-                      >
-                        {['General', 'Food', 'Travel', 'Rent', 'Utilities', 'Entertainment'].map((c) => (
-                          <option key={c} value={c}>{c}</option>
-                        ))}
-                      </select>
-                      <select
-                        className={inputCls}
-                        value={expForm.paidBy}
-                        onChange={(e) => setExpForm({ ...expForm, paidBy: e.target.value })}
-                      >
-                        {groupSummary.members.map((m) => (
-                          <option key={m} value={m}>Paid by {m}</option>
-                        ))}
-                      </select>
-                      <select
-                        className={inputCls}
-                        value={expForm.splitType}
-                        onChange={(e) => setExpForm({ ...expForm, splitType: e.target.value })}
-                      >
-                        <option value="EQUAL">Split Equally</option>
-                        <option value="EXACT">Exact Amounts (₹)</option>
-                        <option value="PERCENT">By Percentage (%)</option>
-                        <option value="SHARES">By Shares (e.g. 2x, 1x)</option>
-                      </select>
-                      <div className="grid grid-cols-2 gap-1.5">
-                        <input
-                          type="date"
-                          className={inputCls}
-                          value={expForm.expenseDate}
-                          onChange={(e) => setExpForm({ ...expForm, expenseDate: e.target.value })}
-                        />
-                        <select
-                          className={inputCls}
-                          value={expForm.recurring}
-                          onChange={(e) => setExpForm({ ...expForm, recurring: e.target.value })}
-                        >
-                          <option value="NONE">One-time</option>
-                          <option value="WEEKLY">Weekly</option>
-                          <option value="MONTHLY">Monthly</option>
-                        </select>
-                      </div>
-                    </div>
-
-                    {expForm.splitType !== 'EQUAL' && (
-                      <div className="grid sm:grid-cols-3 gap-2 pt-2 border-t">
-                        {groupSummary.members.map((m) => (
-                          <input
-                            key={m}
-                            type="number"
-                            placeholder={`${m} (${
-                              expForm.splitType === 'PERCENT' ? '%' : expForm.splitType === 'SHARES' ? 'shares' : '₹'
-                            })`}
-                            className={inputCls}
-                            value={customShares[m] || ''}
-                            onChange={(e) => setCustomShares({ ...customShares, [m]: e.target.value })}
-                          />
-                        ))}
-                      </div>
-                    )}
-
-                    <button className="w-full bg-indigo-600 text-white py-2.5 rounded-xl text-sm font-semibold hover:bg-indigo-700 transition">
-                      {expForm.id ? 'Update Expense' : '+ Add Expense'}
-                    </button>
-                  </form>
-
-                  <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-sm space-y-3">
-                    <div className="flex justify-between items-center">
-                      <h3 className="font-bold text-sm text-slate-900">
-                        {simplifyOn ? 'Simplified Balances (Min Transfers)' : 'Member Net Balances'}
-                      </h3>
-                      <label className="flex items-center gap-1.5 text-xs text-slate-600 cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={simplifyOn}
-                          onChange={(e) => setSimplifyOn(e.target.checked)}
-                        />
-                        Simplify Debts
-                      </label>
-                    </div>
-                    {groupSummary.simplifiedDebts.length === 0 ? (
-                      <p className="text-sm text-emerald-600 font-medium">All settled up!</p>
-                    ) : (
-                      <div className="space-y-2">
-                        {groupSummary.simplifiedDebts.map((t, idx) => (
-                          <div key={idx} className="flex flex-wrap items-center justify-between gap-2 p-3.5 border border-slate-200/80 rounded-xl text-sm">
-                            <span>
-                              <strong>{t.from}</strong> owes <strong>{t.to}</strong>{' '}
-                              <span className="font-bold text-amber-700">₹{Number(t.amount).toLocaleString()}</span>
-                            </span>
-                            <div className="flex gap-2">
-                              <button
-                                onClick={() => settleTransfer(t)}
-                                className="text-xs px-3 py-1.5 rounded-xl bg-slate-900 text-white font-medium hover:bg-slate-800 transition"
-                              >
-                                Settle Up
-                              </button>
-                              <a
-                                href={whatsappLink(t.from, t.amount, groupSummary.group.name)}
-                                target="_blank"
-                                rel="noreferrer"
-                                className="text-xs px-3 py-1.5 rounded-xl bg-emerald-600 text-white font-medium hover:bg-emerald-700 transition"
-                              >
-                                WhatsApp
-                              </a>
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-
-                  {renderChatBox(`Group Chat — ${groupSummary.group.name}`)}
-
-                  <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-sm space-y-3">
-                    <div className="flex flex-wrap justify-between items-center gap-2">
-                      <h3 className="font-bold text-sm text-slate-900">Recent Activity</h3>
-                      <input
-                        placeholder="Search expenses or category..."
-                        className="border border-slate-200 rounded-lg px-3 py-1 text-xs"
-                        value={expSearch}
-                        onChange={(e) => setExpSearch(e.target.value)}
-                      />
-                    </div>
-                    {groupSummary.expenses.length === 0 ? (
-                      <p className="text-xs text-slate-400">No expenses yet.</p>
-                    ) : (
-                      <div className="space-y-2">
-                        {groupSummary.expenses
-                          .filter(
-                            (exp) =>
-                              !expSearch ||
-                              exp.description.toLowerCase().includes(expSearch.toLowerCase()) ||
-                              (exp.category || '').toLowerCase().includes(expSearch.toLowerCase())
-                          )
-                          .map((exp) => (
-                            <div key={exp.id} className="flex justify-between items-center p-3 border border-slate-200/80 rounded-xl text-sm">
-                              <div>
-                                <div className="font-medium text-slate-900 flex items-center gap-2">
-                                  {exp.description}
-                                  {exp.category && (
-                                    <span className="text-[10px] px-2 py-0.5 rounded-full bg-slate-100 text-slate-600">
-                                      {exp.category}
-                                    </span>
-                                  )}
-                                  {exp.recurring && exp.recurring !== 'NONE' && (
-                                    <span className="text-[10px] px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700">
-                                      {exp.recurring}
-                                    </span>
-                                  )}
-                                </div>
-                                <div className="text-xs text-slate-500">
-                                  {exp.paidBy} paid ₹{Number(exp.amount).toLocaleString()} • {exp.splitType}{' '}
-                                  {exp.expenseDate ? `• ${exp.expenseDate}` : ''}
-                                </div>
-                              </div>
-                              <div className="flex gap-3">
-                                {!exp.isSettlement && (
-                                  <button
-                                    onClick={() => startEditExpense(exp)}
-                                    className="text-xs text-indigo-600 hover:underline"
-                                  >
-                                    Edit
-                                  </button>
-                                )}
-                                <button
-                                  onClick={() => deleteGroupExpense(exp.id)}
-                                  className="text-xs text-rose-600 hover:underline"
-                                >
-                                  Delete
-                                </button>
-                              </div>
-                            </div>
-                          ))}
-                      </div>
-                    )}
-                  </div>
-                </>
               )}
-            </div>
-          </div>
-        )}
 
-        {/* TAB 3: FRIENDS & 1-ON-1 CHAT */}
-        {tab === 'friends' && (
-          <div className="grid md:grid-cols-3 gap-6">
-            <div className="space-y-4">
-              <form onSubmit={addFriend} className="bg-white p-5 rounded-2xl shadow-sm border border-slate-200/80 space-y-3">
-                <h2 className="font-bold text-base">Add Friend</h2>
-                <input
-                  required
-                  placeholder="Friend Name"
-                  className={inputCls}
-                  value={friendForm.friendName}
-                  onChange={(e) => setFriendForm({ ...friendForm, friendName: e.target.value })}
-                />
-                <input
-                  required
-                  type="email"
-                  placeholder="Friend Email"
-                  className={inputCls}
-                  value={friendForm.friendEmail}
-                  onChange={(e) => setFriendForm({ ...friendForm, friendEmail: e.target.value })}
-                />
-                <button className="w-full bg-slate-900 text-white py-2.5 rounded-xl text-sm font-semibold hover:bg-slate-800 transition">
-                  + Add Friend
+              <div className="flex justify-end gap-2 pt-2">
+                <button type="button" onClick={() => setShowExpenseModal(false)} className="px-4 py-1.5 rounded border text-xs">
+                  Cancel
                 </button>
-              </form>
-
-              <div className="bg-white p-5 rounded-2xl shadow-sm border border-slate-200/80 space-y-2.5">
-                <h3 className="font-semibold text-xs uppercase tracking-wider text-slate-400">Friends</h3>
-                {friends.length === 0 ? (
-                  <p className="text-xs text-slate-400">No friends added yet.</p>
-                ) : (
-                  friends.map((f) => (
-                    <button
-                      key={f.id}
-                      onClick={() => setActiveFriend(f)}
-                      className={`w-full text-left p-3 rounded-xl border text-sm flex items-center gap-3 transition ${
-                        activeFriend?.id === f.id
-                          ? 'bg-slate-900 text-white border-slate-900 shadow-sm'
-                          : 'bg-slate-50/50 border-slate-200 hover:bg-slate-100'
-                      }`}
-                    >
-                      <div
-                        className={`h-8 w-8 rounded-lg text-xs font-bold flex items-center justify-center ${
-                          activeFriend?.id === f.id ? 'bg-white/20 text-white' : 'bg-indigo-100 text-indigo-700'
-                        }`}
-                      >
-                        {initials(f.friendName)}
-                      </div>
-                      <div className="min-w-0">
-                        <div className="font-semibold truncate">{f.friendName}</div>
-                        <div className="text-xs opacity-75 truncate">{f.friendEmail}</div>
-                      </div>
-                    </button>
-                  ))
-                )}
+                <button className="px-4 py-1.5 rounded bg-[#1cc29f] text-white text-xs font-semibold">Save</button>
               </div>
-            </div>
-
-            <div className="md:col-span-2">
-              {!activeFriend ? (
-                <div className="bg-white p-12 rounded-2xl border border-slate-200/80 text-center text-sm text-slate-400">
-                  Select or add a friend to start a 1-on-1 chat.
-                </div>
-              ) : (
-                renderChatBox(`1-on-1 Chat with ${activeFriend.friendName}`)
-              )}
-            </div>
+            </form>
           </div>
-        )}
-      </main>
+        </div>
+      )}
+
+      {/* MODAL: ADD 1-ON-1 EXPENSE */}
+      {showUdharModal && (
+        <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
+          <div className="bg-white rounded-lg shadow-xl w-full max-w-md overflow-hidden">
+            <div className="bg-[#1cc29f] text-white px-4 py-3 flex justify-between items-center font-bold text-sm">
+              <span>Add an expense</span>
+              <button onClick={() => setShowUdharModal(false)}>✕</button>
+            </div>
+            <form onSubmit={addUdhar} className="p-4 space-y-3 text-sm">
+              <input
+                required
+                placeholder="With you and: (Name)"
+                className="w-full border rounded px-3 py-2 text-xs"
+                value={udharForm.personName}
+                onChange={(e) => setUdharForm({ ...udharForm, personName: e.target.value })}
+              />
+              <input
+                required
+                placeholder="Description"
+                className="w-full border rounded px-3 py-2 text-xs"
+                value={udharForm.note}
+                onChange={(e) => setUdharForm({ ...udharForm, note: e.target.value })}
+              />
+              <input
+                required
+                type="number"
+                placeholder="Amount (₹)"
+                className="w-full border rounded px-3 py-2 text-xs"
+                value={udharForm.amount}
+                onChange={(e) => setUdharForm({ ...udharForm, amount: e.target.value })}
+              />
+              <input
+                placeholder="WhatsApp Phone (optional, e.g. 919876543210)"
+                className="w-full border rounded px-3 py-2 text-xs"
+                value={udharForm.phone}
+                onChange={(e) => setUdharForm({ ...udharForm, phone: e.target.value })}
+              />
+              <div className="flex justify-end gap-2 pt-2">
+                <button type="button" onClick={() => setShowUdharModal(false)} className="px-4 py-1.5 rounded border text-xs">
+                  Cancel
+                </button>
+                <button className="px-4 py-1.5 rounded bg-[#1cc29f] text-white text-xs font-semibold">Save</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: CREATE GROUP */}
+      {showGroupModal && (
+        <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
+          <div className="bg-white rounded-lg shadow-xl w-full max-w-md overflow-hidden">
+            <div className="bg-[#1cc29f] text-white px-4 py-3 flex justify-between items-center font-bold text-sm">
+              <span>Start a new group</span>
+              <button onClick={() => setShowGroupModal(false)}>✕</button>
+            </div>
+            <form onSubmit={createGroup} className="p-4 space-y-3 text-sm">
+              <input
+                required
+                placeholder="Group name (e.g. Goa Trip)"
+                className="w-full border rounded px-3 py-2 text-xs"
+                value={groupForm.name}
+                onChange={(e) => setGroupForm({ ...groupForm, name: e.target.value })}
+              />
+              <input
+                required
+                placeholder="Members (comma-separated, e.g. Snehal, Rahul, Priya)"
+                className="w-full border rounded px-3 py-2 text-xs"
+                value={groupForm.membersCsv}
+                onChange={(e) => setGroupForm({ ...groupForm, membersCsv: e.target.value })}
+              />
+              <div className="flex justify-end gap-2 pt-2">
+                <button type="button" onClick={() => setShowGroupModal(false)} className="px-4 py-1.5 rounded border text-xs">
+                  Cancel
+                </button>
+                <button className="px-4 py-1.5 rounded bg-[#ff652f] text-white text-xs font-semibold">Save</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: ADD FRIEND */}
+      {showFriendModal && (
+        <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
+          <div className="bg-white rounded-lg shadow-xl w-full max-w-md overflow-hidden">
+            <div className="bg-[#1cc29f] text-white px-4 py-3 flex justify-between items-center font-bold text-sm">
+              <span>Invite a friend</span>
+              <button onClick={() => setShowFriendModal(false)}>✕</button>
+            </div>
+            <form onSubmit={addFriend} className="p-4 space-y-3 text-sm">
+              <input
+                required
+                placeholder="Friend's Name"
+                className="w-full border rounded px-3 py-2 text-xs"
+                value={friendForm.friendName}
+                onChange={(e) => setFriendForm({ ...friendForm, friendName: e.target.value })}
+              />
+              <input
+                required
+                type="email"
+                placeholder="Friend's Email"
+                className="w-full border rounded px-3 py-2 text-xs"
+                value={friendForm.friendEmail}
+                onChange={(e) => setFriendForm({ ...friendForm, friendEmail: e.target.value })}
+              />
+              <div className="flex justify-end gap-2 pt-2">
+                <button type="button" onClick={() => setShowFriendModal(false)} className="px-4 py-1.5 rounded border text-xs">
+                  Cancel
+                </button>
+                <button className="px-4 py-1.5 rounded bg-[#1cc29f] text-white text-xs font-semibold">Add Friend</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   )
 }
