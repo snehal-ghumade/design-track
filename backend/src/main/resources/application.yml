@@ -26,3 +26,11 @@ logging:
   level:
     root: INFO
     com.designtrack: DEBUG
+
+splitwise:
+  client-id: ${SPLITWISE_CLIENT_ID:}
+  client-secret: ${SPLITWISE_CLIENT_SECRET:}
+  redirect-uri: ${SPLITWISE_REDIRECT_URI:http://localhost:8080/api/splitwise/callback}
+
+app:
+  frontend-url: ${FRONTEND_URL:http://localhost:5173}

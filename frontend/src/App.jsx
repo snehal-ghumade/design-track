@@ -45,6 +45,9 @@ export default function App() {
   const [activeFriend, setActiveFriend] = useState(null)
   const [chatMessages, setChatMessages] = useState([])
   const [chatInput, setChatInput] = useState('')
+  const [swStatus, setSwStatus] = useState({ configured: false, redirectUri: '' })
+  const [showSwModal, setShowSwModal] = useState(false)
+  const [swBanner, setSwBanner] = useState('')
 
   const loadEntries = async (userId) => {
     const res = await fetch(`${API}/ledger?userId=${userId}`)
@@ -90,12 +93,40 @@ export default function App() {
   }
 
   useEffect(() => {
+    fetch(`${API}/splitwise/status`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => d && setSwStatus(d))
+      .catch(() => {})
+
+    const params = new URLSearchParams(window.location.search)
+    if (params.get('splitwise') === 'imported') {
+      setSwBanner('Splitwise friends, groups, and expenses imported!')
+      window.history.replaceState({}, '', '/')
+    } else if (params.get('splitwise') === 'error') {
+      setSwBanner('Splitwise login failed. Please try again.')
+      window.history.replaceState({}, '', '/')
+    }
+  }, [])
+
+  useEffect(() => {
     if (user) {
       loadEntries(user.id)
       loadGroups(user.id)
       loadFriends(user.id)
     }
   }, [user])
+
+  const connectSplitwise = async () => {
+    if (!swStatus.configured) {
+      setShowSwModal(true)
+      return
+    }
+    const res = await fetch(`${API}/splitwise/auth-url?userId=${user.id}`)
+    if (res.ok) {
+      const { url } = await res.json()
+      window.location.href = url
+    }
+  }
 
   useEffect(() => {
     const channelKey = getActiveChannelKey()
@@ -540,8 +571,14 @@ export default function App() {
               ))}
             </div>
 
+            <button
+              onClick={connectSplitwise}
+              className="text-xs px-3.5 py-2 rounded-xl bg-emerald-600 text-white font-semibold hover:bg-emerald-700 transition shadow-sm"
+            >
+              Connect Splitwise
+            </button>
             <label className="cursor-pointer text-xs px-3.5 py-2 rounded-xl bg-indigo-50 text-indigo-700 font-semibold hover:bg-indigo-100 transition">
-              + Import Splitwise CSV
+              + Import CSV
               <input type="file" accept=".csv" className="hidden" onChange={(e) => handleSplitwiseCSV(e.target.files[0])} />
             </label>
             <button
@@ -555,6 +592,44 @@ export default function App() {
       </nav>
 
       <main className="max-w-6xl mx-auto p-6 space-y-6">
+        {swBanner && (
+          <div className="bg-emerald-50 border border-emerald-200 text-emerald-800 px-4 py-3 rounded-xl text-sm flex justify-between items-center">
+            <span>{swBanner}</span>
+            <button onClick={() => setSwBanner('')} className="text-xs font-semibold hover:underline">Dismiss</button>
+          </div>
+        )}
+
+        {showSwModal && (
+          <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+            <div className="bg-white rounded-2xl max-w-md w-full p-6 space-y-4 shadow-2xl border">
+              <div className="flex justify-between items-center">
+                <h3 className="font-bold text-lg">Connect Splitwise OAuth</h3>
+                <button onClick={() => setShowSwModal(false)} className="text-slate-400 hover:text-slate-700 text-sm">✕</button>
+              </div>
+              <p className="text-xs text-slate-600 leading-relaxed">
+                To import Splitwise by logging in directly, register a free app at{' '}
+                <a href="https://secure.splitwise.com/apps" target="_blank" rel="noreferrer" className="text-indigo-600 underline">
+                  secure.splitwise.com/apps
+                </a>{' '}
+                and set these environment variables on your backend:
+              </p>
+              <div className="bg-slate-900 text-slate-100 p-3 rounded-xl text-xs space-y-1 font-mono overflow-x-auto">
+                <div>SPLITWISE_CLIENT_ID=&lt;your_consumer_key&gt;</div>
+                <div>SPLITWISE_CLIENT_SECRET=&lt;your_consumer_secret&gt;</div>
+                <div>SPLITWISE_REDIRECT_URI={swStatus.redirectUri || 'http://localhost:8080/api/splitwise/callback'}</div>
+              </div>
+              <p className="text-xs text-slate-500">
+                Or use <strong>+ Import CSV</strong> in the top bar right now without any setup.
+              </p>
+              <button
+                onClick={() => setShowSwModal(false)}
+                className="w-full py-2 rounded-xl bg-slate-900 text-white text-sm font-medium"
+              >
+                Got it
+              </button>
+            </div>
+          </div>
+        )}
         {/* TAB 1: 1-ON-1 UDHAR */}
         {tab === 'udhar' && (
           <>
