@@ -1,4 +1,4 @@
-# DesignTrack — Client Approval & Milestone Tracker
+# UdharBook — Client Approval & Milestone Tracker
 
 Lightweight micro-SaaS for interior designers to manage room-by-room material approvals, client feedback, and project milestones.
 

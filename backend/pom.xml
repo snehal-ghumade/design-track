@@ -10,10 +10,10 @@
         <relativePath/>
     </parent>
 
-    <groupId>com.designtrack</groupId>
-    <artifactId>design-track-api</artifactId>
+    <groupId>com.UdharBook</groupId>
+    <artifactId>udharbook-api</artifactId>
     <version>0.0.1-SNAPSHOT</version>
-    <name>design-track-api</name>
+    <name>udharbook-api</name>
     <description>Client Approval &amp; Milestone Tracker for Interior Designers</description>
 
     <properties>

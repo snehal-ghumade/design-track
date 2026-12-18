@@ -3,9 +3,9 @@ server:
 
 spring:
   application:
-    name: design-track-api
+    name: udharbook-api
   datasource:
-    url: ${DATABASE_URL:jdbc:postgresql://localhost:5432/designtrack}
+    url: ${DATABASE_URL:jdbc:postgresql://localhost:5432/UdharBook}
     username: ${DB_USER:postgres}
     password: ${DB_PASSWORD:postgres}
   jpa:
@@ -25,7 +25,7 @@ management:
 logging:
   level:
     root: INFO
-    com.designtrack: DEBUG
+    com.UdharBook: DEBUG
 
 splitwise:
   client-id: ${SPLITWISE_CLIENT_ID:}

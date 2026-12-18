@@ -1,4 +1,4 @@
--- DesignTrack MVP Schema (PostgreSQL)
+-- UdharBook MVP Schema (PostgreSQL)
 
 CREATE TABLE designers (
     id BIGSERIAL PRIMARY KEY,

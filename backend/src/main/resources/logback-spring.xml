@@ -9,5 +9,5 @@
         <appender-ref ref="CONSOLE" />
     </root>
 
-    <logger name="com.designtrack" level="DEBUG" />
+    <logger name="com.UdharBook" level="DEBUG" />
 </configuration>
