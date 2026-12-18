@@ -45,9 +45,7 @@ export default function App() {
   const [activeFriend, setActiveFriend] = useState(null)
   const [chatMessages, setChatMessages] = useState([])
   const [chatInput, setChatInput] = useState('')
-  const [swStatus, setSwStatus] = useState({ configured: false, redirectUri: '' })
-  const [showSwModal, setShowSwModal] = useState(false)
-  const [swBanner, setSwBanner] = useState('')
+  const [importBanner, setImportBanner] = useState('')
 
   const loadEntries = async (userId) => {
     const res = await fetch(`${API}/ledger?userId=${userId}`)
@@ -93,40 +91,12 @@ export default function App() {
   }
 
   useEffect(() => {
-    fetch(`${API}/splitwise/status`)
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d) => d && setSwStatus(d))
-      .catch(() => {})
-
-    const params = new URLSearchParams(window.location.search)
-    if (params.get('splitwise') === 'imported') {
-      setSwBanner('Splitwise friends, groups, and expenses imported!')
-      window.history.replaceState({}, '', '/')
-    } else if (params.get('splitwise') === 'error') {
-      setSwBanner('Splitwise login failed. Please try again.')
-      window.history.replaceState({}, '', '/')
-    }
-  }, [])
-
-  useEffect(() => {
     if (user) {
       loadEntries(user.id)
       loadGroups(user.id)
       loadFriends(user.id)
     }
   }, [user])
-
-  const connectSplitwise = async () => {
-    if (!swStatus.configured) {
-      setShowSwModal(true)
-      return
-    }
-    const res = await fetch(`${API}/splitwise/auth-url?userId=${user.id}`)
-    if (res.ok) {
-      const { url } = await res.json()
-      window.location.href = url
-    }
-  }
 
   useEffect(() => {
     const channelKey = getActiveChannelKey()
@@ -206,6 +176,65 @@ export default function App() {
     reader.onload = async (ev) => {
       const lines = ev.target.result.split(/\r?\n/).filter((l) => l.trim())
       if (lines.length < 2) return
+      const headers = lines[0].split(',').map((h) => h.replace(/^"|"$/g, '').trim())
+
+      // Standard Splitwise CSV: Date, Description, Category, Cost, Currency, Member1, Member2, ...
+      if (headers.length >= 6 && headers[0].toLowerCase() === 'date' && headers[3].toLowerCase() === 'cost') {
+        const members = headers.slice(5).filter(Boolean)
+        const groupName = file.name.replace(/\.csv$/i, '').replace(/[_-]+/g, ' ') || 'Splitwise Import'
+        const gRes = await fetch(`${API}/groups`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ userId: user.id, name: groupName, membersCsv: members.join(', ') }),
+        })
+        if (!gRes.ok) return
+        const createdGroup = await gRes.json()
+
+        let count = 0
+        for (let i = 1; i < lines.length; i++) {
+          const cols = lines[i].split(',').map((c) => c.replace(/^"|"$/g, '').trim())
+          if (cols.length < 5) continue
+          const cost = Math.abs(parseFloat(cols[3]))
+          if (isNaN(cost) || cost <= 0) continue
+
+          let paidBy = members[0] || user.name
+          const shares = {}
+          members.forEach((m, idx) => {
+            const val = parseFloat(cols[5 + idx] || '0') || 0
+            if (val > 0) {
+              paidBy = m
+              shares[m] = Number((cost - val).toFixed(2))
+            } else if (val < 0) {
+              shares[m] = Number(Math.abs(val).toFixed(2))
+            } else {
+              shares[m] = 0
+            }
+          })
+
+          await fetch(`${API}/groups/${createdGroup.id}/expenses`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              description: cols[1] || 'Expense',
+              category: cols[2] || 'General',
+              expenseDate: cols[0] || '',
+              amount: cost,
+              paidBy,
+              splitType: 'EXACT',
+              sharesJson: JSON.stringify(shares),
+              isSettlement: false,
+            }),
+          })
+          count++
+        }
+        await loadGroups(user.id)
+        await loadGroupSummary(createdGroup.id)
+        setTab('groups')
+        setImportBanner(`Imported ${count} expenses into group "${groupName}" (100% free via CSV)!`)
+        return
+      }
+
+      // Fallback simple CSV -> 1-on-1 Udhar
       const imported = []
       for (let i = 1; i < lines.length; i++) {
         const cols = lines[i].split(',').map((c) => c.replace(/^"|"$/g, '').trim())
@@ -229,6 +258,7 @@ export default function App() {
           body: JSON.stringify(imported),
         })
         loadEntries(user.id)
+        setImportBanner(`Imported ${imported.length} entries into 1-on-1 Udhar!`)
       }
     }
     reader.readAsText(file)
@@ -571,14 +601,8 @@ export default function App() {
               ))}
             </div>
 
-            <button
-              onClick={connectSplitwise}
-              className="text-xs px-3.5 py-2 rounded-xl bg-emerald-600 text-white font-semibold hover:bg-emerald-700 transition shadow-sm"
-            >
-              Connect Splitwise
-            </button>
-            <label className="cursor-pointer text-xs px-3.5 py-2 rounded-xl bg-indigo-50 text-indigo-700 font-semibold hover:bg-indigo-100 transition">
-              + Import CSV
+            <label className="cursor-pointer text-xs px-3.5 py-2 rounded-xl bg-emerald-600 text-white font-semibold hover:bg-emerald-700 transition shadow-sm">
+              + Import Splitwise CSV
               <input type="file" accept=".csv" className="hidden" onChange={(e) => handleSplitwiseCSV(e.target.files[0])} />
             </label>
             <button
@@ -592,42 +616,10 @@ export default function App() {
       </nav>
 
       <main className="max-w-6xl mx-auto p-6 space-y-6">
-        {swBanner && (
+        {importBanner && (
           <div className="bg-emerald-50 border border-emerald-200 text-emerald-800 px-4 py-3 rounded-xl text-sm flex justify-between items-center">
-            <span>{swBanner}</span>
-            <button onClick={() => setSwBanner('')} className="text-xs font-semibold hover:underline">Dismiss</button>
-          </div>
-        )}
-
-        {showSwModal && (
-          <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
-            <div className="bg-white rounded-2xl max-w-md w-full p-6 space-y-4 shadow-2xl border">
-              <div className="flex justify-between items-center">
-                <h3 className="font-bold text-lg">Connect Splitwise OAuth</h3>
-                <button onClick={() => setShowSwModal(false)} className="text-slate-400 hover:text-slate-700 text-sm">✕</button>
-              </div>
-              <p className="text-xs text-slate-600 leading-relaxed">
-                To import Splitwise by logging in directly, register a free app at{' '}
-                <a href="https://secure.splitwise.com/apps" target="_blank" rel="noreferrer" className="text-indigo-600 underline">
-                  secure.splitwise.com/apps
-                </a>{' '}
-                and set these environment variables on your backend:
-              </p>
-              <div className="bg-slate-900 text-slate-100 p-3 rounded-xl text-xs space-y-1 font-mono overflow-x-auto">
-                <div>SPLITWISE_CLIENT_ID=&lt;your_consumer_key&gt;</div>
-                <div>SPLITWISE_CLIENT_SECRET=&lt;your_consumer_secret&gt;</div>
-                <div>SPLITWISE_REDIRECT_URI={swStatus.redirectUri || 'http://localhost:8080/api/splitwise/callback'}</div>
-              </div>
-              <p className="text-xs text-slate-500">
-                Or use <strong>+ Import CSV</strong> in the top bar right now without any setup.
-              </p>
-              <button
-                onClick={() => setShowSwModal(false)}
-                className="w-full py-2 rounded-xl bg-slate-900 text-white text-sm font-medium"
-              >
-                Got it
-              </button>
-            </div>
+            <span>{importBanner}</span>
+            <button onClick={() => setImportBanner('')} className="text-xs font-semibold hover:underline">Dismiss</button>
           </div>
         )}
         {/* TAB 1: 1-ON-1 UDHAR */}
