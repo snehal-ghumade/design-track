@@ -55,6 +55,17 @@ public class ProjectController {
         return milestoneRepo.save(milestone);
     }
 
+    @PatchMapping("/milestones/{milestoneId}")
+    public ResponseEntity<Milestone> updateMilestone(
+            @PathVariable Long milestoneId,
+            @RequestBody Map<String, Object> body) {
+        return milestoneRepo.findById(milestoneId).map(m -> {
+            if (body.containsKey("stageStatus")) m.setStageStatus((String) body.get("stageStatus"));
+            if (body.containsKey("isPaid")) m.setIsPaid((Boolean) body.get("isPaid"));
+            return ResponseEntity.ok(milestoneRepo.save(m));
+        }).orElse(ResponseEntity.notFound().build());
+    }
+
     // Public client share view
     @GetMapping("/share/{shareToken}")
     public ResponseEntity<Map<String, Object>> getSharedProject(@PathVariable String shareToken) {
